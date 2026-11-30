@@ -1,7 +1,7 @@
 use soroban_sdk::{symbol_short, token, Address, Env, Vec};
 use crate::types::{
     Circle, CircleStatus, DataKey, Member, PayoutOrderMode, FORMING_EXPIRY_SECONDS,
-    TTL_EXTEND_TO, TTL_THRESHOLD,
+    MAX_MEMBERS, MIN_MEMBERS, TTL_EXTEND_TO, TTL_THRESHOLD,
 };
 
 pub fn create_circle(
@@ -20,7 +20,7 @@ pub fn create_circle(
     if contribution_amount <= 0 {
         panic!("Contribution amount must be positive");
     }
-    if member_count < 2 || member_count > 100 {
+    if member_count < MIN_MEMBERS || member_count > MAX_MEMBERS {
         panic!("Member count must be between 2 and 100");
     }
     if interval < 60 {
