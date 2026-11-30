@@ -17,6 +17,19 @@ pub fn create_circle(
 ) -> u64 {
     creator.require_auth();
 
+    if contribution_amount <= 0 {
+        panic!("Contribution amount must be positive");
+    }
+    if member_count < 2 || member_count > 100 {
+        panic!("Member count must be between 2 and 100");
+    }
+    if interval < 60 {
+        panic!("Interval must be at least 60 seconds");
+    }
+    if collateral_required < 0 {
+        panic!("Collateral cannot be negative");
+    }
+
     let mut circle_count: u64 = env
         .storage()
         .instance()
