@@ -78,6 +78,10 @@ pub const DEFAULT_GRACE_PERIOD_SECONDS: u64 = 86_400;
 /// Grace window for circle formation before any member can trigger cancellation (7 days = 604,800 seconds)
 pub const FORMING_EXPIRY_SECONDS: u64 = 7 * 86_400;
 
+/// Minimum and maximum member count bounds for gas, CPU, and storage safety
+pub const MIN_MEMBERS: u32 = 2;
+pub const MAX_MEMBERS: u32 = 100;
+
 // TODO: DESIGN DECISION FOR USER
 // 2. Slashing penalty percentage: 100% of collateral is currently slashed to cover missing pot.
 pub const DEFAULT_SLASHING_PERCENTAGE: u32 = 100;
