@@ -693,3 +693,99 @@ fn test_public_view_getters() {
     assert_eq!(client.get_member(&circle_id, &non_member), None);
 }
 
+#[test]
+fn test_terminated_refund_allows_prior_winner_and_marks_claimed() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, CircleChainContract);
+    let client = CircleChainContractClient::new(&env, &contract_id);
+
+    let creator = Address::generate(&env);
+    let user1 = Address::generate(&env);
+    let user2 = Address::generate(&env);
+    let user3 = Address::generate(&env);
+
+    let token_admin = Address::generate(&env);
+    let token_contract = env.register_stellar_asset_contract(token_admin);
+    let token_client = token::Client::new(&env, &token_contract);
+    let token_admin_client = token::StellarAssetClient::new(&env, &token_contract);
+
+    token_admin_client.mint(&user1, &1000);
+    token_admin_client.mint(&user2, &1000);
+    token_admin_client.mint(&user3, &1000);
+
+    let payout_schedule = vec![&env, user1.clone(), user2.clone(), user3.clone()];
+
+    // 3-member circle: 100 USDC contribution, 50 USDC collateral
+    let circle_id = client.create_circle(
+        &creator,
+        &token_contract,
+        &100,
+        &86400,
+        &3,
+        &50,
+        &payout_schedule,
+        &types::PayoutOrderMode::Fixed,
+    );
+
+    client.join_circle(&circle_id, &user1);
+    client.join_circle(&circle_id, &user2);
+    client.join_circle(&circle_id, &user3);
+
+    // Cycle 0: all 3 contribute 100; user1 wins the 300 pot (has_received_payout = true)
+    client.contribute(&circle_id, &user1, &100);
+    client.contribute(&circle_id, &user2, &100);
+    client.contribute(&circle_id, &user3, &100);
+    client.check_and_release_payout(&circle_id);
+
+    let u1_after_c0 = client.get_member(&circle_id, &user1).unwrap();
+    assert!(u1_after_c0.has_received_payout);
+
+    // Cycle 1: user1 (prior winner) and user2 contribute 100; user3 defaults
+    client.contribute(&circle_id, &user1, &100);
+    client.contribute(&circle_id, &user2, &100);
+
+    let current_ts = env.ledger().timestamp();
+    env.ledger().with_mut(|li| {
+        li.timestamp = current_ts + 86400 + 86400 + 10;
+    });
+
+    // user3 collateral (50) < contribution (100) -> Defaulted -> Terminated
+    client.handle_default(&circle_id, &user3);
+    client.emergency_unwind(&circle_id);
+
+    // Prior winner (user1) MUST recover both 50 collateral + 100 Cycle 1 contribution = 150
+    let u1_bal_before = token_client.balance(&user1);
+    client.withdraw_collateral(&circle_id, &user1);
+    assert_eq!(token_client.balance(&user1) - u1_bal_before, 150);
+
+    // Non-winner (user2) also recovers 50 collateral + 100 Cycle 1 contribution = 150
+    let u2_bal_before = token_client.balance(&user2);
+    client.withdraw_collateral(&circle_id, &user2);
+    assert_eq!(token_client.balance(&user2) - u2_bal_before, 150);
+
+    // Verify collateral is zeroed and refund claim markers are persisted (preventing double-withdrawal)
+    assert_eq!(client.get_member(&circle_id, &user1).unwrap().collateral_deposited, 0);
+    assert_eq!(client.get_member(&circle_id, &user2).unwrap().collateral_deposited, 0);
+
+    env.as_contract(&contract_id, || {
+        let u1_claimed: bool = env
+            .storage()
+            .persistent()
+            .get(&types::DataKey::ContributionRefunded(circle_id, 1, user1.clone()))
+            .unwrap_or(false);
+        let u2_claimed: bool = env
+            .storage()
+            .persistent()
+            .get(&types::DataKey::ContributionRefunded(circle_id, 1, user2.clone()))
+            .unwrap_or(false);
+        assert!(u1_claimed);
+        assert!(u2_claimed);
+    });
+
+    // Historical cycle contributions audit trail remains intact
+    let cycle1_contribs = client.get_cycle_contributions(&circle_id, &1);
+    assert_eq!(cycle1_contribs.len(), 2);
+}
+

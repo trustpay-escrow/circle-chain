@@ -141,7 +141,15 @@ pub fn withdraw_collateral(env: &Env, circle_id: u64, member_address: Address) {
     member.collateral_deposited = 0;
 
     // In a terminated circle, also refund any contribution deposited for the uncompleted cycle
-    if circle.status == CircleStatus::Terminated && !member.has_received_payout {
+    // to non-defaulting members (including those who won an earlier cycle), ensuring each
+    // contribution refund can only be claimed once.
+    let refund_key = DataKey::ContributionRefunded(circle_id, circle.current_cycle, member_address.clone());
+    let mut refunded_cycle_contribution = false;
+
+    if circle.status == CircleStatus::Terminated
+        && member.reputation_score > 0
+        && !env.storage().persistent().has(&refund_key)
+    {
         let cycle_key = DataKey::CycleContributions(circle_id, circle.current_cycle);
         let paid_members: Vec<Address> = env
             .storage()
@@ -152,6 +160,7 @@ pub fn withdraw_collateral(env: &Env, circle_id: u64, member_address: Address) {
         for paid in paid_members.iter() {
             if paid == member_address {
                 total_refund += circle.contribution_amount;
+                refunded_cycle_contribution = true;
                 break;
             }
         }
@@ -161,13 +170,19 @@ pub fn withdraw_collateral(env: &Env, circle_id: u64, member_address: Address) {
         panic!("No funds available to withdraw");
     }
 
-    let client = token::Client::new(env, &circle.token_address);
-    client.transfer(&env.current_contract_address(), &member_address, &total_refund);
-
+    // Effects before interactions (CEI): persist updated member and refund claim marker before token transfer
     env.storage().persistent().set(&member_key, &member);
     env.storage().persistent().extend_ttl(&member_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
+    if refunded_cycle_contribution {
+        env.storage().persistent().set(&refund_key, &true);
+        env.storage().persistent().extend_ttl(&refund_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+
     env.storage().persistent().extend_ttl(&circle_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+
+    let client = token::Client::new(env, &circle.token_address);
+    client.transfer(&env.current_contract_address(), &member_address, &total_refund);
 
     env.events().publish(
         (symbol_short!("withdrawn"), circle_id),
