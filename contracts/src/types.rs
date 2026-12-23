@@ -69,6 +69,7 @@ pub enum DataKey {
     CircleMembers(u64),
     CycleContributions(u64, u32), // (circle_id, cycle_index) -> Vec<Address> paid members
     CycleBids(u64, u32),          // (circle_id, cycle_index) -> Vec<Bid> submitted auction bids
+    ContributionRefunded(u64, u32, Address), // (circle_id, cycle_index, member) -> bool claimed emergency refund
 }
 
 // TODO: DESIGN DECISION FOR USER
