@@ -170,6 +170,10 @@ pub fn check_and_release_payout(env: &Env, circle_id: u64) {
             panic!("Recipient has defaulted and is disqualified from receiving payout");
         }
 
+        if member.has_received_payout {
+            panic!("Recipient has already received a payout");
+        }
+
         // Transfer full pot to recipient
         client.transfer(&env.current_contract_address(), &rec, &total_pot);
 

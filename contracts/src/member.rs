@@ -72,9 +72,23 @@ pub fn join_circle(env: &Env, circle_id: u64, member_address: Address) {
                 circle.payout_schedule = members.clone();
             }
             PayoutOrderMode::Fixed => {
-                if circle.payout_schedule.len() < circle.member_count {
-                    circle.payout_schedule = members.clone();
+                // Build a validated, duplicate-free payout schedule containing only actual joined members.
+                // Preserves the order of any valid pre-listed joined members and appends remaining members
+                // so every joined member receives exactly one payout slot and no non-member can brick the circle.
+                let mut validated_schedule: Vec<Address> = Vec::new(env);
+                for scheduled in circle.payout_schedule.iter() {
+                    if members.iter().any(|m| m == scheduled)
+                        && !validated_schedule.iter().any(|v| v == scheduled)
+                    {
+                        validated_schedule.push_back(scheduled);
+                    }
                 }
+                for m in members.iter() {
+                    if !validated_schedule.iter().any(|v| v == m) {
+                        validated_schedule.push_back(m);
+                    }
+                }
+                circle.payout_schedule = validated_schedule;
             }
         }
 
