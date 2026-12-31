@@ -76,6 +76,10 @@ pub enum DataKey {
 // 1. Grace period: Default 86400 seconds (24 hours). Adjust based on network/wallet friction requirements.
 pub const DEFAULT_GRACE_PERIOD_SECONDS: u64 = 86_400;
 
+/// Secondary delay after cycle deadline + grace period before a stalled Active circle
+/// can be emergency-unwound (24 hours = 86,400 seconds), giving time for `handle_default` to slash defaulters first.
+pub const EMERGENCY_UNWIND_DELAY_SECONDS: u64 = 86_400;
+
 /// Grace window for circle formation before any member can trigger cancellation (7 days = 604,800 seconds)
 pub const FORMING_EXPIRY_SECONDS: u64 = 7 * 86_400;
 

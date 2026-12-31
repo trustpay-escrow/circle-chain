@@ -277,7 +277,11 @@ export async function invokeEmergencyUnwind(
     networkPassphrase: NETWORK_PASSPHRASE
   })
     .addOperation(
-      contract.call('emergency_unwind', StellarSdk.nativeToScVal(BigInt(circleId), { type: 'u64' }))
+      contract.call(
+        'emergency_unwind',
+        StellarSdk.nativeToScVal(BigInt(circleId), { type: 'u64' }),
+        new StellarSdk.Address(callerAddress).toScVal()
+      )
     )
     .setTimeout(60)
     .build();
