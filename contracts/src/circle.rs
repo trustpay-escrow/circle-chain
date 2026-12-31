@@ -29,6 +29,17 @@ pub fn create_circle(
     if collateral_required < 0 {
         panic!("Collateral cannot be negative");
     }
+    if payout_schedule.len() > member_count {
+        panic!("Payout schedule cannot exceed member count");
+    }
+    for i in 0..payout_schedule.len() {
+        let addr_i = payout_schedule.get(i).unwrap();
+        for j in (i + 1)..payout_schedule.len() {
+            if addr_i == payout_schedule.get(j).unwrap() {
+                panic!("Duplicate address in payout schedule");
+            }
+        }
+    }
 
     let mut circle_count: u64 = env
         .storage()

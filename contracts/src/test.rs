@@ -789,3 +789,68 @@ fn test_terminated_refund_allows_prior_winner_and_marks_claimed() {
     assert_eq!(cycle1_contribs.len(), 2);
 }
 
+#[test]
+fn test_fixed_payout_schedule_sanitizes_non_members_and_preserves_valid_order() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, CircleChainContract);
+    let client = CircleChainContractClient::new(&env, &contract_id);
+
+    let creator = Address::generate(&env);
+    let user1 = Address::generate(&env);
+    let user2 = Address::generate(&env);
+    let user3 = Address::generate(&env);
+    let stranger = Address::generate(&env);
+
+    let token_admin = Address::generate(&env);
+    let token_contract = env.register_stellar_asset_contract(token_admin);
+    let token_client = token::Client::new(&env, &token_contract);
+    let token_admin_client = token::StellarAssetClient::new(&env, &token_contract);
+
+    token_admin_client.mint(&user1, &1000);
+    token_admin_client.mint(&user2, &1000);
+    token_admin_client.mint(&user3, &1000);
+
+    // Malicious or stale schedule containing a non-member (stranger)
+    let schedule_with_non_member = vec![&env, stranger.clone(), user2.clone(), user1.clone()];
+
+    let circle_id = client.create_circle(
+        &creator,
+        &token_contract,
+        &100,
+        &86400,
+        &3,
+        &50,
+        &schedule_with_non_member,
+        &types::PayoutOrderMode::Fixed,
+    );
+
+    // Actual members join: user1, user2, user3 (stranger never joins)
+    client.join_circle(&circle_id, &user1);
+    client.join_circle(&circle_id, &user2);
+    client.join_circle(&circle_id, &user3);
+
+    let status = client.get_circle_status(&circle_id);
+    assert_eq!(status.status, types::CircleStatus::Active);
+    assert_eq!(status.payout_schedule.len(), 3);
+    // Stranger is excluded; valid pre-listed order [user2, user1] is preserved and user3 appended
+    assert_eq!(status.payout_schedule.get(0).unwrap(), user2);
+    assert_eq!(status.payout_schedule.get(1).unwrap(), user1);
+    assert_eq!(status.payout_schedule.get(2).unwrap(), user3);
+
+    // Run all 3 cycles: every joined member receives 300 exactly once and circle completes cleanly
+    for expected_recipient in [&user2, &user1, &user3] {
+        client.contribute(&circle_id, &user1, &100);
+        client.contribute(&circle_id, &user2, &100);
+        client.contribute(&circle_id, &user3, &100);
+
+        let bal_before = token_client.balance(expected_recipient);
+        client.check_and_release_payout(&circle_id);
+        assert_eq!(token_client.balance(expected_recipient) - bal_before, 300);
+        assert!(client.get_member(&circle_id, expected_recipient).unwrap().has_received_payout);
+    }
+
+    assert_eq!(client.get_circle_status(&circle_id).status, types::CircleStatus::Completed);
+}
+
