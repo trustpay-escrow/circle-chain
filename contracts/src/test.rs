@@ -193,7 +193,7 @@ fn test_emergency_unwind_and_refund_flow() {
     assert_eq!(status.status, types::CircleStatus::Defaulted);
 
     // Trigger emergency unwind -> circle becomes Terminated
-    client.emergency_unwind(&circle_id);
+    client.emergency_unwind(&circle_id, &user1);
     let status_unwound = client.get_circle_status(&circle_id);
     assert_eq!(status_unwound.status, types::CircleStatus::Terminated);
 
@@ -753,7 +753,7 @@ fn test_terminated_refund_allows_prior_winner_and_marks_claimed() {
 
     // user3 collateral (50) < contribution (100) -> Defaulted -> Terminated
     client.handle_default(&circle_id, &user3);
-    client.emergency_unwind(&circle_id);
+    client.emergency_unwind(&circle_id, &user1);
 
     // Prior winner (user1) MUST recover both 50 collateral + 100 Cycle 1 contribution = 150
     let u1_bal_before = token_client.balance(&user1);
@@ -852,5 +852,65 @@ fn test_fixed_payout_schedule_sanitizes_non_members_and_preserves_valid_order() 
     }
 
     assert_eq!(client.get_circle_status(&circle_id).status, types::CircleStatus::Completed);
+}
+
+#[test]
+fn test_emergency_unwind_stalled_circle_after_secondary_delay() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, CircleChainContract);
+    let client = CircleChainContractClient::new(&env, &contract_id);
+
+    let creator = Address::generate(&env);
+    let user1 = Address::generate(&env);
+    let user2 = Address::generate(&env);
+
+    let token_admin = Address::generate(&env);
+    let token_contract = env.register_stellar_asset_contract(token_admin);
+    let token_client = token::Client::new(&env, &token_contract);
+    let token_admin_client = token::StellarAssetClient::new(&env, &token_contract);
+
+    token_admin_client.mint(&user1, &1000);
+    token_admin_client.mint(&user2, &1000);
+
+    let payout_schedule = vec![&env, user1.clone(), user2.clone()];
+
+    let circle_id = client.create_circle(
+        &creator,
+        &token_contract,
+        &100,
+        &86400,
+        &2,
+        &50,
+        &payout_schedule,
+        &types::PayoutOrderMode::Fixed,
+    );
+
+    client.join_circle(&circle_id, &user1);
+    client.join_circle(&circle_id, &user2);
+
+    // Cycle 0: user1 pays 100; user2 never pays and handle_default is not called
+    client.contribute(&circle_id, &user1, &100);
+
+    // Fast-forward past interval + grace period + secondary emergency unwind delay
+    let current_ts = env.ledger().timestamp();
+    env.ledger().with_mut(|li| {
+        li.timestamp = current_ts
+            + 86400
+            + types::DEFAULT_GRACE_PERIOD_SECONDS
+            + types::EMERGENCY_UNWIND_DELAY_SECONDS
+            + 10;
+    });
+
+    // Honest paid member (user1) triggers emergency unwind on the stalled Active circle
+    client.emergency_unwind(&circle_id, &user1);
+    assert_eq!(client.get_circle_status(&circle_id).status, types::CircleStatus::Terminated);
+
+    // user1 recovers 50 collateral + 100 unreleased contribution = 150
+    let bal_before = token_client.balance(&user1);
+    client.withdraw_collateral(&circle_id, &user1);
+    assert_eq!(token_client.balance(&user1) - bal_before, 150);
+    assert_eq!(token_client.balance(&user1), 1000);
 }
 

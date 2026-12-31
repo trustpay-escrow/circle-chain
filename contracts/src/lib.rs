@@ -90,8 +90,8 @@ impl CircleChainContract {
     }
 
     /// Emergency unwind of a defaulted or stalled circle, refunding remaining collateral and unreleased contributions
-    pub fn emergency_unwind(env: Env, circle_id: u64) {
-        default_logic::emergency_unwind(&env, circle_id);
+    pub fn emergency_unwind(env: Env, circle_id: u64, caller: Address) {
+        default_logic::emergency_unwind(&env, circle_id, caller);
     }
 
     /// Withdraw collateral upon completion of all circle cycles or after emergency unwind

@@ -1,7 +1,7 @@
 use soroban_sdk::{symbol_short, token, Address, Env, Vec};
 use crate::types::{
-    Circle, CircleStatus, DataKey, Member, DEFAULT_GRACE_PERIOD_SECONDS, TTL_EXTEND_TO,
-    TTL_THRESHOLD,
+    Circle, CircleStatus, DataKey, Member, DEFAULT_GRACE_PERIOD_SECONDS,
+    EMERGENCY_UNWIND_DELAY_SECONDS, TTL_EXTEND_TO, TTL_THRESHOLD,
 };
 
 /// Slashes collateral of a member who defaults on their cycle contribution after the deadline and grace period.
@@ -90,7 +90,14 @@ pub fn handle_default(env: &Env, circle_id: u64, defaulter: Address) {
 
 /// Initiates emergency unwind of a defaulted or stalled circle, transitioning it to Terminated
 /// so non-defaulting members can safely withdraw their deposited collateral and unreleased contributions.
-pub fn emergency_unwind(env: &Env, circle_id: u64) {
+/// - Requires caller authorization (must be circle creator or a joined member).
+/// - Defaulted circles can be unwound immediately.
+/// - Active circles can only be unwound if NOT all members have paid, after the secondary
+///   `EMERGENCY_UNWIND_DELAY_SECONDS` window past `deadline` (giving time for `handle_default`
+///   to slash defaulters first), and never by a member who defaulted on the current cycle.
+pub fn emergency_unwind(env: &Env, circle_id: u64, caller: Address) {
+    caller.require_auth();
+
     let circle_key = DataKey::Circle(circle_id);
     let mut circle: Circle = env
         .storage()
@@ -98,11 +105,44 @@ pub fn emergency_unwind(env: &Env, circle_id: u64) {
         .get(&circle_key)
         .expect("Circle not found");
 
-    let deadline = circle.cycle_start_time + circle.interval + DEFAULT_GRACE_PERIOD_SECONDS;
-    let is_stalled = circle.status == CircleStatus::Active && env.ledger().timestamp() >= deadline;
+    let is_creator = caller == circle.creator;
+    let caller_member_key = DataKey::Member(circle_id, caller.clone());
+    let is_member = env.storage().persistent().has(&caller_member_key);
+    if !is_creator && !is_member {
+        panic!("Caller not authorized to unwind circle");
+    }
 
-    if circle.status != CircleStatus::Defaulted && !is_stalled {
-        panic!("Circle cannot be emergency unwound at this stage");
+    match circle.status {
+        CircleStatus::Defaulted => {
+            // Already defaulted after slashing; allow immediate unwind
+        }
+        CircleStatus::Active => {
+            let cycle_key = DataKey::CycleContributions(circle_id, circle.current_cycle);
+            let paid_members: Vec<Address> = env
+                .storage()
+                .persistent()
+                .get(&cycle_key)
+                .unwrap_or(Vec::new(env));
+
+            if paid_members.len() >= circle.member_count {
+                panic!("All members have paid; release payout instead of unwinding");
+            }
+
+            if is_member && !paid_members.iter().any(|p| p == caller) {
+                panic!("Defaulter cannot trigger emergency unwind");
+            }
+
+            let unwind_deadline = circle.cycle_start_time
+                + circle.interval
+                + DEFAULT_GRACE_PERIOD_SECONDS
+                + EMERGENCY_UNWIND_DELAY_SECONDS;
+            if env.ledger().timestamp() < unwind_deadline {
+                panic!("Emergency unwind delay has not elapsed yet");
+            }
+        }
+        _ => {
+            panic!("Circle cannot be emergency unwound at this stage");
+        }
     }
 
     circle.status = CircleStatus::Terminated;
@@ -111,7 +151,7 @@ pub fn emergency_unwind(env: &Env, circle_id: u64) {
 
     env.events().publish(
         (symbol_short!("unwound"), circle_id),
-        (circle.current_cycle,),
+        (circle.current_cycle, caller),
     );
 }
 
